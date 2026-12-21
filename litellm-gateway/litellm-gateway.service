@@ -1,0 +1,18 @@
+[Unit]
+Description=LiteLLM inference and Ollama gateway
+Wants=network-online.target
+Requires=docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/litellm-gateway/image.env
+ExecStart=/usr/bin/docker run --rm --name litellm-gateway --network host --security-opt no-new-privileges --env-file /etc/litellm-gateway/network.env --env-file /etc/litellm-gateway/secrets.env --mount type=bind,source=/opt/litellm-gateway/config.yaml,target=/opt/litellm-gateway/config.yaml,readonly ${GATEWAY_IMAGE}
+ExecStop=-/usr/bin/docker stop -t 20 litellm-gateway
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=30s
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,54 @@
+---
+- name: Deploy LiteLLM and Ollama gateway
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Create temporary build directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: litellm-gateway-
+      register: gateway_build
+
+    - name: Build and install the Docker service
+      block:
+        - name: Copy build and deployment files
+          ansible.builtin.copy:
+            src: "{{ item }}"
+            dest: "{{ gateway_build.path }}/{{ item }}"
+            mode: "0644"
+          loop:
+            - Dockerfile
+            - .dockerignore
+            - requirements.txt
+            - gateway.py
+            - ollama_proxy.py
+            - litellm-gateway.service
+            - deploy.sh
+            - config.yaml
+
+        - name: Copy the selected gateway configuration
+          ansible.builtin.copy:
+            src: "{{ gateway_config }}"
+            dest: "{{ gateway_build.path }}/selected-config.yaml"
+            mode: "0644"
+          when: gateway_config is defined
+
+        - name: Run Docker deployment
+          ansible.builtin.command:
+            argv: >-
+              {{ ['bash', gateway_build.path + '/deploy.sh']
+                 + (['--config', gateway_build.path + '/selected-config.yaml'] if gateway_config is defined else [])
+                 + (['--host', gateway_host | string] if gateway_host is defined else [])
+                 + (['--port', gateway_port | string] if gateway_port is defined else []) }}
+          register: gateway_deploy
+          changed_when: "'ya está instalado y activo' not in gateway_deploy.stdout"
+
+        - name: Report deployment status
+          ansible.builtin.debug:
+            var: gateway_deploy.stdout_lines
+      always:
+        - name: Remove temporary build directory
+          ansible.builtin.file:
+            path: "{{ gateway_build.path }}"
+            state: absent

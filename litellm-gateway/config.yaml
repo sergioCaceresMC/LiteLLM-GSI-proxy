@@ -1,0 +1,29 @@
+ollama_instances:
+  ollama1: &default_ollama http://127.0.0.1:11434
+  # ollama2: http://127.0.0.1:11435
+
+model_list:
+  - model_name: gsi-vllm-model1
+    litellm_params:
+      model: hosted_vllm/gsi-vllm-model1
+      api_base: http://127.0.0.1:8001/v1
+
+  - model_name: gsi-vllm-model2
+    litellm_params:
+      model: hosted_vllm/gsi-vllm-model2
+      api_base: http://127.0.0.1:8010/v1
+
+  - model_name: "ollama_chat/*"
+    litellm_params:
+      model: "ollama_chat/*"
+      api_base: *default_ollama
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  custom_auth: gateway.authenticate
+  store_model_in_db: false
+  disable_model_info_refresh: true
+
+router_settings:
+  timeout: 60
+  num_retries: 0

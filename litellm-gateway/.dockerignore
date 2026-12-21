@@ -1,0 +1,5 @@
+*
+!Dockerfile
+!requirements.txt
+!gateway.py
+!ollama_proxy.py
