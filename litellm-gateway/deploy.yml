@@ -1,22 +1,29 @@
 ---
-- name: Deploy LiteLLM and Ollama gateway
+- name: Deploy LiteLLM and Ollama gateway on Ubuntu
   hosts: all
   become: true
   gather_facts: false
   tasks:
-    - name: Create temporary build directory
-      ansible.builtin.tempfile:
-        state: directory
-        prefix: litellm-gateway-
-      register: gateway_build
+    - name: Explain check mode
+      ansible.builtin.debug:
+        msg: "El modo --check omite la instalación, la compilación Docker y el arranque."
+      when: ansible_check_mode
 
-    - name: Build and install the Docker service
+    - name: Deploy and verify the Docker service
+      when: not ansible_check_mode
       block:
-        - name: Copy build and deployment files
+        - name: Create temporary build directory on the target
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: litellm-gateway-
+          register: gateway_build
+
+        - name: Copy project files from the controller
           ansible.builtin.copy:
-            src: "{{ item }}"
+            src: "{{ playbook_dir }}/{{ item }}"
             dest: "{{ gateway_build.path }}/{{ item }}"
             mode: "0644"
+          diff: false
           loop:
             - Dockerfile
             - .dockerignore
@@ -27,14 +34,15 @@
             - deploy.sh
             - config.yaml
 
-        - name: Copy the selected gateway configuration
+        - name: Copy the selected gateway configuration from the controller
           ansible.builtin.copy:
             src: "{{ gateway_config }}"
             dest: "{{ gateway_build.path }}/selected-config.yaml"
-            mode: "0644"
+            mode: "0600"
+          diff: false
           when: gateway_config is defined
 
-        - name: Run Docker deployment
+        - name: Run Docker deployment on the target
           ansible.builtin.command:
             argv: >-
               {{ ['bash', gateway_build.path + '/deploy.sh']
@@ -42,13 +50,16 @@
                  + (['--host', gateway_host | string] if gateway_host is defined else [])
                  + (['--port', gateway_port | string] if gateway_port is defined else []) }}
           register: gateway_deploy
-          changed_when: "'ya está instalado y activo' not in gateway_deploy.stdout"
+          changed_when: >-
+            'deployment_status=ready' in gateway_deploy.stdout_lines
+            or 'deployment_status=prepared' in gateway_deploy.stdout_lines
 
         - name: Report deployment status
           ansible.builtin.debug:
-            var: gateway_deploy.stdout_lines
+            msg: "{{ gateway_deploy.stdout_lines[-2:] }}"
       always:
         - name: Remove temporary build directory
           ansible.builtin.file:
             path: "{{ gateway_build.path }}"
             state: absent
+          when: gateway_build.path is defined

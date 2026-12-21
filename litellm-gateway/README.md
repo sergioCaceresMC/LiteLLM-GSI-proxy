@@ -42,6 +42,8 @@ sudo ./deploy.sh --config ./config.yaml --host 138.4.3.184 --port 8000
 
 En una instalación nueva, completa `sudoedit /etc/litellm-gateway/secrets.env` con dos valores distintos y vuelve a ejecutar el comando. El archivo queda con permisos `0600`. Usa un valor aleatorio con prefijo `sk-` para `LITELLM_MASTER_KEY` y la clave de cliente que vayas a distribuir para `GATEWAY_INFERENCE_KEY`. Puedes obtener material aleatorio con `openssl rand -hex 32`. El script conserva las claves de una instalación existente.
 
+El despliegue confirma que el contenedor está ejecutando la imagen recién construida y que `/v1/models` y `/ollama/ollama1/v1/models` devuelven `401` sin clave. Después, prueba el listado con tu clave para verificar también el acceso al backend.
+
 ```bash
 sudo systemctl status litellm-gateway.service --no-pager
 sudo journalctl -u litellm-gateway.service -n 50 --no-pager
@@ -71,7 +73,17 @@ ansible-playbook -i localhost, -c local -K deploy.yml \
   -e "gateway_config=$PWD/config.yaml"
 ```
 
-Para otro host, sustituye el inventario y usa una conexión SSH. `gateway_config` es un archivo en el controlador Ansible que se transfiere al destino. `gateway_host` y `gateway_port` son opcionales, con los mismos valores por defecto que el Bash. El playbook conserva el archivo de credenciales en el destino. En el primer despliegue, completa ese archivo allí y ejecuta el playbook de nuevo para arrancar.
+Para desplegar por SSH en otro Ubuntu desde el directorio `litellm-gateway/`, sustituye la IP de ejemplo `192.0.2.10` y el usuario `ubuntu` por los del servidor nuevo.
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu -K deploy.yml \
+  -e "gateway_config=$PWD/config.yaml" \
+  -e gateway_host=192.0.2.10 -e gateway_port=8000
+```
+
+`gateway_config` es el archivo del controlador Ansible que se transfiere al servidor. Si los backends están en otro equipo, cambia en ese YAML las direcciones `127.0.0.1` por las direcciones alcanzables desde el Ubuntu de destino. `gateway_host` y `gateway_port` son opcionales. Si omites ambos en una instalación nueva, el gateway escucha en `127.0.0.1:8000`. Revisa la regla del firewall del nuevo servidor si vas a acceder desde otra máquina.
+
+El playbook conserva las credenciales del servidor. En el primer despliegue, abre allí `/etc/litellm-gateway/secrets.env` con `sudoedit`, completa las dos claves y ejecuta de nuevo el playbook. Usa `--syntax-check` para comprobar la sintaxis. El modo `--check` omite la instalación, la compilación Docker y el arranque.
 
 ## Añadir instancias de Ollama
 

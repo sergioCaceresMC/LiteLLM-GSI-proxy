@@ -19,7 +19,10 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 while (( $# )); do
     case "$1" in
-        --config) config_source="$(realpath -e -- "${2:?Falta el archivo YAML}")"; shift 2 ;;
+        --config)
+            config_source="$(realpath -e -- "${2:?Falta el archivo YAML}")" ||
+                fail "No se encuentra el archivo YAML: $2"
+            shift 2 ;;
         --host) host="${2:?Falta la dirección IP}"; shift 2 ;;
         --port) port="${2:?Falta el puerto}"; shift 2 ;;
         --rollback) rollback=true; shift ;;
@@ -64,6 +67,7 @@ restore_files() {
 }
 
 if $rollback; then
+    [[ -z "$config_source$host$port" ]] || fail "Usa --rollback sin opciones de instalación."
     [[ -d "$backup_dir/previous" ]] || fail "No hay un despliegue anterior guardado."
     systemctl stop "$unit"
     restore_files "$backup_dir/previous"
@@ -119,8 +123,10 @@ if [[ ! -e "$secrets_file" ]]; then
 fi
 chmod 0600 "$secrets_file"
 
-build="$(docker build -q "$project_dir")"
-image="$(docker image inspect --format '{{.Id}}' "$build")"
+build_tag=litellm-gateway:build
+docker build --tag "$build_tag" "$project_dir"
+image="$(docker image inspect --format '{{.Id}}' "$build_tag")"
+[[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Docker no devolvió un identificador de imagen válido."
 docker image tag "$image" "litellm-gateway:deploy-${image#sha256:}"
 printf 'GATEWAY_IMAGE=%s\n' "$image" > "$work/image.env"
 
@@ -134,21 +140,50 @@ if docker run --rm --network none --env-file "$secrets_file" "$image" python -c 
 import os, sys
 master = os.environ.get("LITELLM_MASTER_KEY", "")
 client = os.environ.get("GATEWAY_INFERENCE_KEY", "")
-sys.exit(0 if master and client and master != client else 1)
+valid = all(value and not any(char.isspace() for char in value) for value in (master, client))
+sys.exit(0 if valid and master != client else 42)
 '; then
     keys_ready=true
-elif [[ -f "$unit_file" ]]; then
-    fail "Revisa las claves de $secrets_file antes de actualizar la unidad existente."
+else
+    [[ "$?" == 42 ]] || fail "Docker no pudo comprobar el archivo $secrets_file."
+    if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
+        fail "Revisa las claves de $secrets_file antes de actualizar el servicio habilitado o activo."
+    fi
 fi
 
-if $keys_ready && [[ ! -e "$legacy_override" ]] &&
+probe_host="$host"
+[[ "$host" != 0.0.0.0 ]] || probe_host=127.0.0.1
+
+gateway_ready() {
+    local path status
+    [[ "$(docker inspect --format '{{.Image}} {{.State.Running}}' litellm-gateway 2>/dev/null)" \
+        == "$image true" ]] || return 1
+    for path in /v1/models /ollama/ollama1/v1/models; do
+        status="$(curl --noproxy '*' -s --max-time 2 -o /dev/null -w '%{http_code}' \
+            "http://$probe_host:$port$path")" || return 1
+        [[ "$status" == 401 ]] || return 1
+    done
+}
+
+report_pending_keys() {
+    printf 'Completa %s con dos claves distintas y ejecuta el despliegue de nuevo.\n' "$secrets_file"
+}
+
+if [[ ! -e "$legacy_override" ]] &&
     cmp -s "$work/config.yaml" "$config_file" &&
     cmp -s "$work/network.env" "$settings_dir/network.env" &&
     cmp -s "$work/image.env" "$settings_dir/image.env" &&
-    cmp -s "$project_dir/$unit" "$unit_file" &&
-    systemctl is-active --quiet "$unit" && systemctl is-enabled --quiet "$unit"; then
-    printf '%s\n' "El gateway ya está instalado y activo."
-    exit
+    cmp -s "$project_dir/$unit" "$unit_file"; then
+    if ! $keys_ready; then
+        report_pending_keys
+        printf '%s\n' 'deployment_status=unchanged'
+        exit
+    fi
+    if [[ ! "$secrets_file" -nt "$settings_dir/image.env" ]] &&
+        systemctl is-active --quiet "$unit" && systemctl is-enabled --quiet "$unit" && gateway_ready; then
+        printf '%s\n' "El gateway ya está instalado y activo." 'deployment_status=unchanged'
+        exit
+    fi
 fi
 
 snapshot="$work/snapshot"
@@ -183,13 +218,9 @@ systemctl daemon-reload
 
 if $keys_ready; then
     systemctl enable --now "$unit"
-    probe_host="$host"
-    [[ "$host" != 0.0.0.0 ]] || probe_host=127.0.0.1
     ready=false
     for ((attempt=0; attempt<45; attempt++)); do
-        status="$(curl --noproxy '*' -s --max-time 2 -o /dev/null -w '%{http_code}' \
-            "http://$probe_host:$port/v1/models" || true)"
-        if [[ "$status" == 401 ]] && systemctl is-active --quiet "$unit"; then
+        if systemctl is-active --quiet "$unit" && gateway_ready; then
             ready=true
             break
         fi
@@ -199,12 +230,18 @@ if $keys_ready; then
         journalctl -u "$unit" -n 20 --no-pager >&2 || true
         rollback_failed_install
     fi
-else
-    printf 'Completa %s con dos claves distintas y ejecuta el despliegue de nuevo.\n' "$secrets_file"
 fi
 
 trap - ERR
 if [[ -f "$snapshot$unit_file" ]]; then
     rm -rf -- "$backup_dir/previous"
     mv -- "$snapshot" "$backup_dir/previous"
+fi
+
+if $keys_ready; then
+    printf 'Gateway activo en %s:%s.\n' "$host" "$port"
+    printf '%s\n' 'deployment_status=ready'
+else
+    report_pending_keys
+    printf '%s\n' 'deployment_status=prepared'
 fi

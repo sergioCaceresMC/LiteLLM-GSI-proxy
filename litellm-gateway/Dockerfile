@@ -13,6 +13,6 @@ COPY requirements.txt .
 RUN uv pip install --system --no-cache -r requirements.txt \
     && useradd --create-home --uid 10001 gateway
 
-COPY gateway.py ollama_proxy.py .
+COPY gateway.py ollama_proxy.py ./
 USER gateway
 CMD ["/bin/sh", "-ec", "exec python -m uvicorn gateway:app --host \"$GATEWAY_HOST\" --port \"$GATEWAY_PORT\" --lifespan on --no-proxy-headers"]
