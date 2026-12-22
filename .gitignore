@@ -1,0 +1,16 @@
+# Archivos generados por Python
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+
+# Entorno virtual
+.venv/
+
+# Variables de entorno y credenciales locales
+.env
+secrets.env
+
+# Configuración de despliegue
+config.yaml
